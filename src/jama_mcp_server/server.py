@@ -20,6 +20,7 @@ from .attachments import (
 )
 from .auth import get_jama_credentials, CredentialsError
 from .comments import build_comment_threads, list_item_comments
+from .reviews import get_review, get_review_comments, list_reviews, parse_review_id
 
 # Configure basic logging FIRST
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - SERVER - %(levelname)s - %(message)s')
@@ -305,6 +306,109 @@ async def get_jama_item_comments(item_id: ItemId, ctx: Context) -> list[dict]:
     item_id = _resolve_item_id(jama_client, item_id)
     comments, users = list_item_comments(jama_client, item_id)
     return build_comment_threads(comments, users, base_url=os.environ.get("JAMA_URL"))
+
+ReviewId = Annotated[
+    str,
+    Field(description='Review key (e.g. "REV-642"), numeric review ID or review URL.'),
+]
+
+@mcp.tool()
+async def get_jama_reviews(
+    project_id: str,
+    ctx: Context,
+    item_id: ItemId | None = None,
+    status: str | None = None,
+    name_contains: str | None = None,
+    moderated_by_me: bool = False,
+    limit: int = 50,
+) -> dict:
+    """
+    Lists a project's reviews, newest first.
+    Returns `total`, the number of reviews that match, and `reviews`, the first `limit` of them.
+    Each review has `id`, `key`, `name`, `status`, `latest_revision`, `start_date`, `end_date`,
+    `created_by`, `created_date`, `finalized`, `project_id` and `url`.
+    Pass a `key` to get_jama_review or get_jama_review_comments.
+
+    Args:
+        item_id: Only reviews that contain this item in any revision.
+        status: Only reviews whose latest revision has this status, e.g. "In Progress",
+            "Completed" or "Archived". Case-insensitive.
+        name_contains: Only reviews whose name contains this text. Case-insensitive.
+        moderated_by_me: Only reviews the API user moderates.
+            Jama may refuse the details of other reviews.
+        limit: Maximum number of reviews to return.
+    """
+    logger.info(f"Executing get_jama_reviews tool for project_id: {project_id}, item_id: {item_id}")
+    jama_client: JamaClient = ctx.request_context.lifespan_context["jama_client"]
+    if item_id is not None:
+        item_id = _resolve_item_id(jama_client, item_id)
+    reviews = list_reviews(
+        jama_client,
+        project_id,
+        item_id=item_id,
+        moderated_by_me=moderated_by_me,
+        base_url=os.environ.get("JAMA_URL"),
+    )
+    if status:
+        reviews = [r for r in reviews if (r["status"] or "").lower() == status.strip().lower()]
+    if name_contains:
+        reviews = [r for r in reviews if name_contains.lower() in (r["name"] or "").lower()]
+    return {"total": len(reviews), "reviews": reviews[:max(limit, 0)]}
+
+@mcp.tool()
+async def get_jama_review(review_id: ReviewId, ctx: Context, revision: int | None = None) -> dict:
+    """
+    Gets a review by its key (e.g. "REV-642"), numeric ID or URL.
+    Returns the review's `id`, `key`, `name`, `status`, dates, `created_by`, `url` and `revisions`.
+    For one revision it adds `progress`, `participants` and `items`.
+    Each participant has `name`, `role`, `finished`, `approved` and vote counts.
+    Each item has `id`, `name`, `comment_count` and vote counts.
+    Pass an item `id` to get_jama_item.
+    Get the comments with get_jama_review_comments.
+
+    Jama may refuse a review the API user doesn't moderate, even one they can open in the browser.
+
+    Args:
+        revision: Revision number to detail (2 for "V2"). Defaults to the latest revision.
+    """
+    logger.info(f"Executing get_jama_review tool for review_id: {review_id}, revision: {revision}")
+    jama_client: JamaClient = ctx.request_context.lifespan_context["jama_client"]
+    return get_review(jama_client, parse_review_id(review_id), revision=revision, base_url=os.environ.get("JAMA_URL"))
+
+@mcp.tool()
+async def get_jama_review_comments(
+    review_id: ReviewId,
+    ctx: Context,
+    item_id: ItemId | None = None,
+    revision: int | None = None,
+) -> dict:
+    """
+    Lists the comments of a review, oldest first, across all its revisions.
+    Returns the review's `key`, `name` and `url`, the `total` number of comments, and `comments`.
+    Each comment has `id`, `author`, `comment_type`, `status`, `revision` and `body` (HTML).
+    A comment on an item has `item` with the item's `id` and `name`.
+    A comment without `item` is on the review as a whole.
+    Images in a body are listed in its `embedded_files`.
+    Fetch them with get_jama_attachment_content(urls=[...]).
+    Jama gives review comments no date and no reply link.
+
+    Jama may refuse a review the API user doesn't moderate, even one they can open in the browser.
+
+    Args:
+        item_id: Only comments on this item.
+        revision: Only comments made in this revision number (2 for "V2").
+    """
+    logger.info(f"Executing get_jama_review_comments tool for review_id: {review_id}, item_id: {item_id}")
+    jama_client: JamaClient = ctx.request_context.lifespan_context["jama_client"]
+    if item_id is not None:
+        item_id = _resolve_item_id(jama_client, item_id)
+    return get_review_comments(
+        jama_client,
+        parse_review_id(review_id),
+        item_id=item_id,
+        revision=revision,
+        base_url=os.environ.get("JAMA_URL"),
+    )
 
 @mcp.tool()
 async def get_jama_attachment_content(

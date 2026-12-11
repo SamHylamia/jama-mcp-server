@@ -207,4 +207,47 @@ class MockJamaClient:
                  "42": {"id": 42, "firstName": "Robin", "lastName": "Mock"}}
         return comments, users
 
+    def get_current_user(self):
+        logger.info("MOCK: get_current_user() called")
+        return {"id": 41, "firstName": "Alex", "lastName": "Mock"}
+
+    def get_labs(self, path: str, params: dict) -> tuple:
+        """Answers the labs API paths that reviews.py requests, for mock review 801 (REV-801)."""
+        logger.info(f"MOCK: get_labs(path='{path}', params={params}) called")
+        users = {"41": {"id": 41, "firstName": "Alex", "lastName": "Mock"},
+                 "42": {"id": 42, "firstName": "Robin", "lastName": "Mock"}}
+        revision = {"id": 811, "sequence": 1, "status": {"id": 2, "name": "In Progress"},
+                    "startDate": "2026-01-10T09:00:00Z", "endDate": "2026-01-17T16:00:00Z", "baseline": 821}
+        review = {"id": 801, "reviewKey": "REV-801", "name": "Mock review", "latestRevision": revision,
+                  "createdDate": "2026-01-10T08:59:00Z", "finalized": False, "project": 1, "createdBy": 41}
+        answers = {
+            "reviews": ([review] if str(params.get("project")) == "1" else [], {"users": users}),
+            "reviews/801": (review, {"users": users}),
+            "reviews/801/revisions": ([revision], {}),
+            "reviews/801/revisions/811/progress": (
+                {"review": 801, "revision": 811, "endDate": revision["endDate"],
+                 "approvalStatus": {"approved": 0, "rejected": 0, "notReviewed": 1},
+                 "comments": {"general": 1, "questions": 0, "proposedChanges": 0, "raisedIssues": 0}},
+                {},
+            ),
+            "reviews/801/revisions/811/participants": (
+                [{"user": 42, "reviewerRole": "Reviewer", "approved": False, "finished": False,
+                  "approvedCount": 0, "rejectedCount": 0, "reviewedCount": 1}],
+                {"users": users},
+            ),
+            "reviews/801/revisions/811/revisionitems": (
+                [{"item": 123, "itemName": "Mock Item 123", "commentCount": 1, "approvalCount": 0,
+                  "rejectedCount": 0, "reviewedCount": 1}],
+                {},
+            ),
+            "reviews/801/comments": (
+                [{"id": 951, "review": 801, "revision": 811, "commentType": "GENERAL", "status": "OPEN",
+                  "commentText": "<p>Is 5 V the right threshold?</p>", "user": 42, "itemId": 123}],
+                {"users": users},
+            ),
+        }
+        if path not in answers:
+            raise ValueError(f"Mock review resource {path} not found.")
+        return answers[path]
+
     # Add mock methods for other functions as needed

@@ -384,3 +384,249 @@ async def test_get_jama_item_comments_orphan_reply_becomes_root(mock_context, mo
 
     assert [t["id"] for t in result] == [9]
     assert result[0]["in_reply_to"] == 99
+
+
+# --- Tool Tests for the review tools ---
+
+REVIEW = {
+    "id": 642, "reviewKey": "REV-642", "name": "Sample review", "project": 5, "createdBy": 7,
+    "createdDate": "2026-01-10T08:00:00Z", "finalized": False,
+    "latestRevision": {"id": 20, "sequence": 2, "status": {"id": 2, "name": "In Progress"},
+                       "startDate": "2026-01-10T09:00:00Z", "endDate": "2026-01-17T16:00:00Z"},
+}
+REVISIONS = [
+    {"id": 20, "sequence": 2, "status": {"name": "In Progress"}, "baseline": 31},
+    {"id": 10, "sequence": 1, "status": {"name": "Completed"}, "baseline": 30},
+]
+REVIEW_USERS = {"users": {"7": {"firstName": "Ada", "lastName": "L"}}}
+
+
+def labs_answers(answers):
+    """Returns a `get_labs` stand-in that answers each path from `answers` and records the calls."""
+    def get_labs(path, params):
+        return answers[path]
+    return MagicMock(side_effect=get_labs)
+
+
+@pytest.mark.parametrize("review", ["REV-642", "rev-642", " 642 ", "https://x.jamacloud.com/review.req#/r:REV-642,V1"])
+def test_parse_review_id_accepts_key_id_and_url(review):
+    """Test a review key, a numeric ID and a review URL all give the numeric review ID."""
+    from jama_mcp_server.reviews import parse_review_id
+
+    assert parse_review_id(review) == "642"
+
+
+def test_parse_review_id_rejects_other_text():
+    """Test text without a review key or number is rejected with a message that shows the formats."""
+    from jama_mcp_server.reviews import parse_review_id
+
+    with pytest.raises(ValueError, match="REV-642"):
+        parse_review_id("ABC-REQ-12")
+
+
+@pytest.mark.asyncio
+async def test_get_jama_reviews_filters_and_limits(mock_context, mock_jama_client, monkeypatch):
+    """Test get_jama_reviews returns the newest matches first and counts all of them in `total`."""
+    from jama_mcp_server.server import get_jama_reviews
+
+    monkeypatch.setenv("JAMA_URL", "https://example.jamacloud.com")
+    done = {**REVIEW, "id": 5, "reviewKey": "REV-5", "latestRevision": {"sequence": 1, "status": {"name": "Completed"}}}
+    older = {**REVIEW, "id": 640, "reviewKey": "REV-640", "name": "Other review"}
+    mock_jama_client.get_labs = labs_answers({"reviews": ([done, older, REVIEW], REVIEW_USERS)})
+
+    result = await get_jama_reviews(project_id="5", ctx=mock_context, status="in progress", limit=1)
+
+    assert result["total"] == 2
+    assert [r["key"] for r in result["reviews"]] == ["REV-642"]
+    assert result["reviews"][0] == {
+        "id": 642, "key": "REV-642", "name": "Sample review", "status": "In Progress", "latest_revision": 2,
+        "start_date": "2026-01-10T09:00:00Z", "end_date": "2026-01-17T16:00:00Z", "created_by": "Ada L",
+        "created_date": "2026-01-10T08:00:00Z", "finalized": False, "project_id": 5,
+        "url": "https://example.jamacloud.com/review.req#/r:REV-642",
+    }
+    mock_jama_client.get_labs.assert_called_once_with("reviews", {"project": "5", "include": "data.createdBy"})
+
+
+@pytest.mark.asyncio
+async def test_get_jama_reviews_passes_item_and_moderator(mock_context, mock_jama_client):
+    """Test get_jama_reviews resolves a documentKey and asks Jama for the API user's own reviews."""
+    from jama_mcp_server.server import get_jama_reviews
+
+    mock_jama_client.get_abstract_items.return_value = [{"id": 123, "documentKey": "ABC-REQ-12", "type": "items"}]
+    mock_jama_client.get_current_user.return_value = {"id": 9}
+    mock_jama_client.get_labs = labs_answers({"reviews": ([], {})})
+
+    result = await get_jama_reviews(project_id="5", ctx=mock_context, item_id="ABC-REQ-12", moderated_by_me=True)
+
+    assert result == {"total": 0, "reviews": []}
+    mock_jama_client.get_labs.assert_called_once_with(
+        "reviews", {"project": "5", "include": "data.createdBy", "item": "123", "moderatorUser": 9}
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_jama_review_details_latest_revision(mock_context, mock_jama_client):
+    """Test get_jama_review accepts a URL and details the latest revision."""
+    from jama_mcp_server.server import get_jama_review
+
+    mock_jama_client.get_labs = labs_answers({
+        "reviews/642": (REVIEW, REVIEW_USERS),
+        "reviews/642/revisions": (REVISIONS, {}),
+        "reviews/642/revisions/20/progress": (
+            {"review": 642, "revision": 20, "endDate": "x", "approvalStatus": {"notReviewed": 3}}, {}),
+        "reviews/642/revisions/20/participants": (
+            [{"user": 7, "reviewerRole": "Approver", "finished": True, "approved": True,
+              "approvedCount": 3, "rejectedCount": 0, "reviewedCount": 3}], REVIEW_USERS),
+        "reviews/642/revisions/20/revisionitems": (
+            [{"item": 99, "itemName": "Sample item", "commentCount": 2, "approvalCount": 1,
+              "rejectedCount": 0, "reviewedCount": 1, "votes": 0}], {}),
+    })
+
+    result = await get_jama_review(review_id="https://x.jamacloud.com/review.req#/r:REV-642", ctx=mock_context)
+
+    assert result["key"] == "REV-642"
+    assert [r["revision"] for r in result["revisions"]] == [1, 2]
+    assert result["revision"] == 2
+    assert result["progress"] == {"approval_status": {"not_reviewed": 3}}
+    assert result["participants"] == [{
+        "name": "Ada L", "role": "Approver", "finished": True, "approved": True,
+        "approved_count": 3, "rejected_count": 0, "reviewed_count": 3,
+    }]
+    assert result["items"] == [{
+        "id": 99, "name": "Sample item", "comment_count": 2,
+        "approved_count": 1, "rejected_count": 0, "reviewed_count": 1,
+    }]
+
+
+@pytest.mark.asyncio
+async def test_get_jama_review_unknown_revision(mock_context, mock_jama_client):
+    """Test get_jama_review names the revisions that exist when asked for one that doesn't."""
+    from jama_mcp_server.server import get_jama_review
+
+    mock_jama_client.get_labs = labs_answers({
+        "reviews/642": (REVIEW, {}),
+        "reviews/642/revisions": (REVISIONS, {}),
+    })
+
+    with pytest.raises(ValueError, match="REV-642 has no revision 7. It has: 1, 2."):
+        await get_jama_review(review_id="REV-642", ctx=mock_context, revision=7)
+
+
+@pytest.mark.asyncio
+async def test_get_jama_review_comments_names_items_and_revisions(mock_context, mock_jama_client):
+    """Test review comments come oldest first with author, revision number and item name."""
+    from jama_mcp_server.server import get_jama_review_comments
+
+    mock_jama_client.get_labs = labs_answers({
+        "reviews/642": (REVIEW, {}),
+        "reviews/642/revisions": (REVISIONS, {}),
+        "reviews/642/comments": (
+            [
+                {"id": 3, "revision": 20, "commentType": "GENERAL", "status": "OPEN", "user": 8,
+                 "commentText": f'<img src="{PASTED_IMAGE_URL}" />', "itemId": 99},
+                {"id": 1, "revision": 10, "commentType": "GENERAL", "status": "OPEN", "user": 7, "commentText": "Welcome"},
+                {"id": 2, "revision": 10, "commentType": "PROPOSED_CHANGE", "status": "COMPLETED", "user": 7,
+                 "commentText": "shall", "itemId": 98},
+            ],
+            REVIEW_USERS,
+        ),
+        "reviews/642/revisions/20/revisionitems": ([{"item": 99, "itemName": "Sample item"}], {}),
+        "reviews/642/revisions/10/revisionitems": ([{"item": 98, "itemName": "Removed item"}], {}),
+    })
+
+    result = await get_jama_review_comments(review_id="REV-642", ctx=mock_context)
+
+    assert (result["key"], result["name"], result["total"]) == ("REV-642", "Sample review", 3)
+    assert [c["id"] for c in result["comments"]] == [1, 2, 3]
+    assert result["comments"][0] == {
+        "id": 1, "author": "Ada L", "comment_type": "GENERAL", "status": "OPEN", "revision": 1, "body": "Welcome",
+    }
+    assert result["comments"][1]["item"] == {"id": 98, "name": "Removed item"}
+    assert result["comments"][2]["item"] == {"id": 99, "name": "Sample item"}
+    assert result["comments"][2]["author"] == "8"
+    assert result["comments"][2]["embedded_files"][0]["url"] == PASTED_IMAGE_URL
+
+
+@pytest.mark.asyncio
+async def test_get_jama_review_comments_filters_by_item_and_revision(mock_context, mock_jama_client):
+    """Test the item and revision filters keep only the matching comments."""
+    from jama_mcp_server.server import get_jama_review_comments
+
+    mock_jama_client.get_labs = labs_answers({
+        "reviews/642": (REVIEW, {}),
+        "reviews/642/revisions": (REVISIONS, {}),
+        "reviews/642/comments": (
+            [
+                {"id": 1, "revision": 10, "user": 7, "commentText": "a", "itemId": 99},
+                {"id": 2, "revision": 20, "user": 7, "commentText": "b", "itemId": 99},
+                {"id": 3, "revision": 20, "user": 7, "commentText": "c", "itemId": 98},
+            ],
+            {},
+        ),
+        "reviews/642/revisions/20/revisionitems": ([{"item": 99, "itemName": "Sample item"}], {}),
+    })
+
+    result = await get_jama_review_comments(review_id="642", ctx=mock_context, item_id="99", revision=2)
+
+    assert [c["id"] for c in result["comments"]] == [2]
+    assert result["total"] == 1
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self.reason = "reason"
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class FakeJamaClient:
+    """Stands in for the real JamaClient: it has the private Core, and no `get_labs`."""
+    def __init__(self, core):
+        self._JamaClient__core = core
+
+
+def test_labs_list_follows_pages_on_the_labs_api():
+    """Test a labs list is read page by page from `../labs/`, with the linked users merged."""
+    from jama_mcp_server.reviews import _get_list
+
+    core = MagicMock()
+    core.get.side_effect = [
+        FakeResponse(200, {"meta": {"pageInfo": {"totalResults": 3}}, "data": [{"id": 1}, {"id": 2}],
+                           "linked": {"users": {"7": {"id": 7}}}}),
+        FakeResponse(200, {"meta": {"pageInfo": {"totalResults": 3}}, "data": [{"id": 3}],
+                           "linked": {"users": {"8": {"id": 8}}}}),
+    ]
+
+    data, linked = _get_list(FakeJamaClient(core), "reviews", {"project": "5"})
+
+    assert [d["id"] for d in data] == [1, 2, 3]
+    assert set(linked["users"]) == {"7", "8"}
+    assert core.get.call_args_list[1].args == ("../labs/reviews",)
+    assert core.get.call_args_list[1].kwargs == {"params": {"project": "5", "startAt": 2, "maxResults": 50}}
+
+
+def test_labs_403_explains_the_moderator_limit():
+    """Test a 403 from Jama becomes an error that tells the agent how to find readable reviews."""
+    from jama_mcp_server.reviews import ReviewAccessDenied, _get_one
+
+    core = MagicMock()
+    core.get.return_value = FakeResponse(403, {"meta": {"message": "You do not have permission to perform this action"}})
+
+    with pytest.raises(ReviewAccessDenied, match="moderated_by_me=True") as error:
+        _get_one(FakeJamaClient(core), "reviews/642")
+    assert "You do not have permission" in str(error.value)
+
+
+def test_labs_404_carries_jamas_message():
+    """Test a 404 from Jama is raised with Jama's own message."""
+    from py_jama_rest_client.client import ResourceNotFoundException
+    from jama_mcp_server.reviews import _get_one
+
+    core = MagicMock()
+    core.get.return_value = FakeResponse(404, {"meta": {"message": "Review with ID 999999 does not exist."}})
+
+    with pytest.raises(ResourceNotFoundException, match="Review with ID 999999 does not exist."):
+        _get_one(FakeJamaClient(core), "reviews/999999")

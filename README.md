@@ -178,6 +178,21 @@ To retrieve files referenced in an item's rich-text fields (e.g. an image pasted
 
 `get_jama_item_comments` returns an item's comments grouped into threads (each root comment with its `replies`), with author names resolved. Images in a comment body are listed in that comment's `embedded_files` and can be fetched the same way.
 
+Three tools read reviews.
+`get_jama_reviews` lists a project's reviews, newest first.
+It can filter them by item, status or name.
+`get_jama_review` returns one review with its revisions.
+For one revision it adds the progress, participants and items.
+`get_jama_review_comments` returns a review's comments.
+Each comment has its author's name, its revision number and its item's name.
+The last two take a review key (e.g. `REV-642`), a numeric review ID or a review URL.
+The tools use Jama's labs API (`/rest/labs/reviews`), because `/rest/v1` has no review endpoints.
+
+**Note:** Jama's API may refuse a review's details with a 403.
+It does so even when the API user can open that review in the browser.
+In our tests the API returned the details only for reviews that the API user moderates.
+`get_jama_reviews` with `moderated_by_me: true` lists those reviews.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.

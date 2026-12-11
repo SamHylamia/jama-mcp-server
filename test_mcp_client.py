@@ -117,6 +117,10 @@ async def main():
                 # Example: Get Item with its embedded images inlined (item 123)
                 await run_test("get_item_123_with_images", "get_jama_item", arguments={"item_id": "123", "include_images": True})
 
+                # Example: List the reviews of project 1, then get review REV-801 and its comments
+                await run_test("get_reviews_1", "get_jama_reviews", arguments={"project_id": "1"})
+                await run_test("get_review_801", "get_jama_review", arguments={"review_id": "REV-801"})
+                await run_test("get_review_comments_801", "get_jama_review_comments", arguments={"review_id": "REV-801"})
 
                 # --- Print Summary ---
                 print("\n--- Test Summary ---")
