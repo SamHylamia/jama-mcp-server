@@ -117,13 +117,13 @@ class MockJamaClient:
 
     def get_item_types(self):
         logger.info("MOCK: get_item_types() called")
-        return [{"id": 10, "name": "Requirement", "typeKey": "REQ"},
-                {"id": 11, "name": "Test Case", "typeKey": "TC"}]
+        return [{"id": 10, "name": "Requirement", "display": "Requirement", "typeKey": "REQ"},
+                {"id": 11, "name": "Test Case", "display": "Test Case", "typeKey": "TC"}]
 
     def get_item_type(self, item_type_id: str):
         logger.info(f"MOCK: get_item_type(item_type_id='{item_type_id}') called")
         if item_type_id == "10":
-            return {"id": 10, "name": "Requirement", "typeKey": "REQ"}
+            return {"id": 10, "name": "Requirement", "display": "Requirement", "typeKey": "REQ"}
         return None
 
     def get_pick_lists(self):
