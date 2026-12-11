@@ -1,6 +1,6 @@
 # Jama Connect MCP Server (Unofficial)
 
-This project provides a Model Context Protocol (MCP) server that exposes read-only tools for interacting with a Jama Connect instance. It acts as an MCP wrapper around the official [Jama Software `py-jama-rest-client`](https://github.com/JamaSoftware/py-jama-rest-client) library.
+This project provides a Model Context Protocol (MCP) server that exposes read-only tools for interacting with a Jama Connect instance. It acts as an MCP wrapper around the official [Jama Software `py-jama-rest-client`](https://pypi.org/project/py-jama-rest-client/) library.
 
 **Disclaimer:** This is a third-party, open-source project and is not officially affiliated with or endorsed by Jama Software.
 
@@ -40,23 +40,6 @@ This approach prioritizes security awareness and user control over convenience, 
     sudo docker build -t jama-mcp-server .
     ```
     This will build the docker image using the project's pyproject.tonl & uv.lock configrations
-
-3. **For Build issues due to Certificates for the Jama Rest Client Repo:**
-    
-    If you see an error like `certificate verification failed: CAFile`, you can optionally
-    clone the https://github.com/jamasoftware-ps/py-jama-rest-client.git repo into this directory, and uncomment
-
-    `# py-jama-rest-client = { path = "./py-jama-rest-client", editable = true }`
-
-    from `pyproject.toml` file and comment out
-
-    `py-jama-rest-client = { git = "https://github.com/jamasoftware-ps/py-jama-rest-client.git" }`.
-
-    Then,
-    ```bash
-    uv sync
-    sudo docker build -t jama-mcp-server .
-    ```
 
 ### Building From Source
 
