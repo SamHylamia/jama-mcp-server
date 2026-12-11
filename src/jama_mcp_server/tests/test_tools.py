@@ -630,3 +630,126 @@ def test_labs_404_carries_jamas_message():
 
     with pytest.raises(ResourceNotFoundException, match="Review with ID 999999 does not exist."):
         _get_one(FakeJamaClient(core), "reviews/999999")
+
+
+# --- Tool Tests for search_jama_items ---
+
+ITEM_TYPES = [
+    {"id": 13, "typeKey": "ATT", "display": "Attachment"},
+    {"id": 11, "typeKey": "SYSR", "display": "System Requirement"},
+    {"id": 12, "typeKey": "SUBR", "display": "Subsystem Requirement"},
+    {"id": 14, "typeKey": "VER", "display": "Verification"},
+]
+FOUND_ITEM = {
+    "id": 1003, "documentKey": "ABC-SUBR-7", "itemType": 12, "project": 5,
+    "modifiedDate": "2026-12-09T10:00:00.000+0000",
+    "fields": {"name": "Voltage limit", "description": "<p>The unit shall report the&nbsp;<b>voltage</b>.</p>"},
+}
+
+
+@pytest.mark.asyncio
+async def test_search_jama_items_builds_query_and_summarizes(mock_context, mock_jama_client):
+    """Test search_jama_items sends Jama's parameters and returns short summaries with the total."""
+    from jama_mcp_server.server import search_jama_items
+
+    mock_jama_client.get_item_types.return_value = ITEM_TYPES
+    mock_jama_client.search_abstract_items.return_value = ([FOUND_ITEM], 12)
+
+    result = await search_jama_items(
+        ctx=mock_context, text=" voltage ", project_id="5", item_types=["requirement", "VER", "13"],
+        modified_since="2026-12-01", sort_by="modifiedDate.desc", limit=1,
+    )
+
+    assert result == {"total": 12, "items": [{
+        "id": 1003, "document_key": "ABC-SUBR-7", "name": "Voltage limit", "item_type": "Subsystem Requirement",
+        "project_id": 5, "modified_date": "2026-12-09T10:00:00.000+0000",
+        "excerpt": "The unit shall report the voltage.",
+    }]}
+    mock_jama_client.search_abstract_items.assert_called_once_with(
+        {"contains": ["voltage"], "project": "5", "itemType": [11, 12, 14, 13],
+         "modifiedDate": "2026-12-01T00:00:00Z", "sortBy": "modifiedDate.desc"},
+        1,
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_jama_items_accepts_several_texts(mock_context, mock_jama_client):
+    """Test a list of texts is passed on whole, and a full datetime is left as given."""
+    from jama_mcp_server.server import search_jama_items
+
+    mock_jama_client.get_item_types.return_value = ITEM_TYPES
+    mock_jama_client.search_abstract_items.return_value = ([], 0)
+
+    result = await search_jama_items(
+        ctx=mock_context, text=["voltage", "current"], modified_since="2026-12-01T08:00:00Z"
+    )
+
+    assert result == {"total": 0, "items": []}
+    mock_jama_client.search_abstract_items.assert_called_once_with(
+        {"contains": ["voltage", "current"], "modifiedDate": "2026-12-01T08:00:00Z"}, 20
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_jama_items_unknown_item_type_lists_the_types(mock_context, mock_jama_client):
+    """Test an item type that matches nothing is rejected with the names and keys that exist."""
+    from jama_mcp_server.server import search_jama_items
+
+    mock_jama_client.get_item_types.return_value = ITEM_TYPES
+
+    with pytest.raises(ValueError, match=r"No Jama item type matches 'hazard'.*System Requirement \(SYSR\)"):
+        await search_jama_items(ctx=mock_context, text="x", item_types=["hazard"])
+    mock_jama_client.search_abstract_items.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_search_jama_items_requires_a_filter(mock_context, mock_jama_client):
+    """Test a search with no filter at all is rejected."""
+    from jama_mcp_server.server import search_jama_items
+
+    with pytest.raises(ValueError, match="Provide at least one of"):
+        await search_jama_items(ctx=mock_context, text="  ")
+
+
+def test_search_excerpt_starts_near_the_match():
+    """Test a long description is cut to 200 characters around the first search text."""
+    from jama_mcp_server.search import _excerpt
+
+    description = "<p>" + "filler " * 100 + "the voltage limit " + "filler " * 100 + "</p>"
+
+    excerpt = _excerpt(description, ["Voltage"])
+
+    assert excerpt.startswith("...") and excerpt.endswith("...")
+    assert "voltage limit" in excerpt
+    assert len(excerpt) == 206
+    assert _excerpt(description, ["absent"]).startswith("filler")
+    assert _excerpt(None, ["x"]) is None
+
+
+def test_search_pages_stop_at_the_limit():
+    """Test the search asks Jama only for as many items as the limit needs."""
+    from jama_mcp_server.search import _get_pages
+
+    core = MagicMock()
+    core.get.side_effect = [
+        FakeResponse(200, {"meta": {"pageInfo": {"totalResults": 500}}, "data": [{"id": n} for n in range(50)]}),
+        FakeResponse(200, {"meta": {"pageInfo": {"totalResults": 500}}, "data": [{"id": n} for n in range(50, 60)]}),
+    ]
+
+    items, total = _get_pages(FakeJamaClient(core), {"contains": ["x"]}, 60)
+
+    assert (len(items), total) == (60, 500)
+    assert core.get.call_args_list[1].args == ("abstractitems",)
+    assert core.get.call_args_list[1].kwargs == {"params": {"contains": ["x"], "startAt": 50, "maxResults": 10}}
+
+
+def test_search_error_carries_jamas_message():
+    """Test a rejected search is raised with Jama's own message."""
+    from py_jama_rest_client.client import APIException
+    from jama_mcp_server.search import _get_pages
+
+    core = MagicMock()
+    core.get.return_value = FakeResponse(400, {"meta": {"message": "Date range query parameters must be ISO8601 compliant"}})
+
+    with pytest.raises(APIException, match="400 for the search: Date range query parameters"):
+        _get_pages(FakeJamaClient(core), {"modifiedDate": "yesterday"}, 20)

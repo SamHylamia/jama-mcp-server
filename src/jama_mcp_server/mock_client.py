@@ -207,6 +207,17 @@ class MockJamaClient:
                  "42": {"id": 42, "firstName": "Robin", "lastName": "Mock"}}
         return comments, users
 
+    def search_abstract_items(self, params: dict, limit: int) -> tuple[list[dict], int]:
+        logger.info(f"MOCK: search_abstract_items(params={params}, limit={limit}) called")
+        items = [{**self.get_item(item_id), "itemType": 10, "project": 1,
+                  "modifiedDate": "2026-01-10T09:00:00.000+0000"} for item_id in ("123", "456")]
+        words = [word.lower() for word in params.get("contains") or []]
+        if words:
+            items = [i for i in items if any(w in str(i["fields"]).lower() for w in words)]
+        if params.get("itemType"):
+            items = [i for i in items if i["itemType"] in params["itemType"]]
+        return items[:limit], len(items)
+
     def get_current_user(self):
         logger.info("MOCK: get_current_user() called")
         return {"id": 41, "firstName": "Alex", "lastName": "Mock"}

@@ -122,6 +122,13 @@ async def main():
                 await run_test("get_review_801", "get_jama_review", arguments={"review_id": "REV-801"})
                 await run_test("get_review_comments_801", "get_jama_review_comments", arguments={"review_id": "REV-801"})
 
+                # Example: Search the requirements that contain "sample"
+                await run_test(
+                    "search_items_sample",
+                    "search_jama_items",
+                    arguments={"text": "sample", "item_types": ["requirement"]},
+                )
+
                 # --- Print Summary ---
                 print("\n--- Test Summary ---")
                 # Check results based on isError attribute

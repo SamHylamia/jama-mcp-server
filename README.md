@@ -178,6 +178,12 @@ To retrieve files referenced in an item's rich-text fields (e.g. an image pasted
 
 `get_jama_item_comments` returns an item's comments grouped into threads (each root comment with its `replies`), with author names resolved. Images in a comment body are listed in that comment's `embedded_files` and can be fetched the same way.
 
+`search_jama_items` searches items by text, project, item type and modification date.
+It returns a short summary of each match, with an excerpt of the description.
+The text matches whole words and ignores case, so `volt` does not find "voltage".
+`item_types` takes item type IDs, type keys or text from the type names.
+`["requirement"]` selects every item type whose name contains "requirement".
+
 Three tools read reviews.
 `get_jama_reviews` lists a project's reviews, newest first.
 It can filter them by item, status or name.

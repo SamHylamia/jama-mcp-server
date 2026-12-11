@@ -21,6 +21,7 @@ from .attachments import (
 from .auth import get_jama_credentials, CredentialsError
 from .comments import build_comment_threads, list_item_comments
 from .reviews import get_review, get_review_comments, list_reviews, parse_review_id
+from .search import resolve_item_types, search_items
 
 # Configure basic logging FIRST
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - SERVER - %(levelname)s - %(message)s')
@@ -186,6 +187,56 @@ async def get_jama_item(item_id: ItemId, ctx: Context, include_images: bool = Fa
         content.append(_text(f"Image from {embedded.field}: {embedded.url}"))
         content.extend(_file_content(file, embedded.url))
     return CallToolResult(content=content, structuredContent=item)
+
+@mcp.tool()
+async def search_jama_items(
+    ctx: Context,
+    text: str | list[str] | None = None,
+    project_id: str | None = None,
+    item_types: list[str] | None = None,
+    modified_since: str | None = None,
+    sort_by: str | None = None,
+    limit: int = 20,
+) -> dict:
+    """
+    Searches items, e.g. requirements, by text, project, item type and modification date.
+    Returns `total`, the number of matches, and `items`, the first `limit` of them.
+    Each item has `id`, `document_key`, `name`, `item_type`, `project_id`, `modified_date`
+    and `excerpt`, up to 200 characters of its description as plain text.
+    Pass an `id` or `document_key` to get_jama_item for the full item.
+
+    Without `item_types` the results include attachments, test plans, test cycles and test runs.
+
+    Args:
+        text: Text the item must contain, in any field. Matches whole words and ignores case:
+            "voltage" finds "Voltage", and "volt" finds nothing.
+            Several words match as a phrase. A list matches items that contain any entry.
+        project_id: Only items in this project. Defaults to all projects.
+        item_types: Only items of these types. Each entry is an item type ID, a type key
+            (e.g. "REQ") or text from the type's name. Text selects every type whose name
+            contains it, so ["requirement"] selects all requirement types.
+            See get_jama_item_types.
+        modified_since: Only items modified since this date ("2026-12-01") or
+            ISO 8601 datetime ("2026-12-01T08:00:00Z").
+        sort_by: Field name followed by .asc or .desc, e.g. "modifiedDate.desc" or "name.asc".
+        limit: Maximum number of items to return.
+    """
+    logger.info(f"Executing search_jama_items tool for text: {text}, project_id: {project_id}, item_types: {item_types}")
+    jama_client: JamaClient = ctx.request_context.lifespan_context["jama_client"]
+    texts = [text] if isinstance(text, str) else list(text or [])
+    texts = [t.strip() for t in texts if t and t.strip()]
+    if not (texts or project_id or item_types or modified_since):
+        raise ValueError("Provide at least one of text, project_id, item_types or modified_since.")
+    item_type_ids = resolve_item_types(jama_client, item_types) if item_types else None
+    return search_items(
+        jama_client,
+        texts,
+        project_id=project_id,
+        item_type_ids=item_type_ids,
+        modified_since=modified_since,
+        sort_by=sort_by,
+        limit=limit,
+    )
 
 @mcp.tool()
 async def get_jama_project_items(project_id: str, ctx: Context) -> list[dict]:
